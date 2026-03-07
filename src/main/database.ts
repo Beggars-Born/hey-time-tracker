@@ -262,6 +262,65 @@ export function getReportData(reportType: string, filters?: { startDate?: string
   return db.prepare(sql).all(params);
 }
 
+export function splitEntry(id: number, splitTime: string): { first: TimeEntry; second: TimeEntry } {
+  const db = getDb();
+  const original = db.prepare('SELECT * FROM time_entries WHERE id = ?').get(id) as TimeEntry | undefined;
+  if (!original) throw new Error(`Entry ${id} not found`);
+
+  if (splitTime <= original.start_time || splitTime >= original.end_time) {
+    throw new Error(`Split time must be between ${original.start_time} and ${original.end_time}`);
+  }
+
+  const totalMs = new Date(original.end_time).getTime() - new Date(original.start_time).getTime();
+  const firstMs = new Date(splitTime).getTime() - new Date(original.start_time).getTime();
+  const ratio = firstMs / totalMs;
+  const firstHours = parseFloat((original.duration_float * ratio).toFixed(4));
+  const secondHours = parseFloat((original.duration_float * (1 - ratio)).toFixed(4));
+
+  const insertStmt = db.prepare(`
+    INSERT INTO time_entries (start_time, end_time, duration_display, duration_float, billable, in_wave, category, cycle, client, notes, tags, import_source)
+    VALUES (@start_time, @end_time, @duration_display, @duration_float, @billable, @in_wave, @category, @cycle, @client, @notes, @tags, @import_source)
+  `);
+
+  const base = {
+    billable: original.billable,
+    in_wave: original.in_wave,
+    category: original.category,
+    cycle: original.cycle,
+    client: original.client,
+    notes: original.notes,
+    tags: original.tags,
+    import_source: original.import_source,
+  };
+
+  let first: TimeEntry;
+  let second: TimeEntry;
+
+  db.transaction(() => {
+    const r1 = insertStmt.run({
+      ...base,
+      start_time: original.start_time,
+      end_time: splitTime,
+      duration_display: `${firstHours}`,
+      duration_float: firstHours,
+    });
+    first = db.prepare('SELECT * FROM time_entries WHERE id = ?').get(r1.lastInsertRowid) as TimeEntry;
+
+    const r2 = insertStmt.run({
+      ...base,
+      start_time: splitTime,
+      end_time: original.end_time,
+      duration_display: `${secondHours}`,
+      duration_float: secondHours,
+    });
+    second = db.prepare('SELECT * FROM time_entries WHERE id = ?').get(r2.lastInsertRowid) as TimeEntry;
+
+    db.prepare('DELETE FROM time_entries WHERE id = ?').run(id);
+  })();
+
+  return { first: first!, second: second! };
+}
+
 export function clearDatabase(): void {
   getDb().prepare('DELETE FROM time_entries').run();
 }

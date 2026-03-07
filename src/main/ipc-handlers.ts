@@ -1,7 +1,8 @@
 import { ipcMain, dialog, BrowserWindow } from 'electron';
 import fs from 'node:fs';
-import { getAllEntries, updateEntry, deleteEntry, createEntry, getDistinctValues, getReportData, clearDatabase, getAllTags } from './database';
-import { importCsv } from './csv-import';
+import { getAllEntries, updateEntry, deleteEntry, createEntry, getDistinctValues, getReportData, clearDatabase, getAllTags, splitEntry } from './database';
+import { previewCsv, commitImport } from './csv-import';
+import type { ParsedEntry } from './csv-import';
 
 export function registerIpcHandlers() {
   ipcMain.handle('get-entries', (_event, filters) => {
@@ -22,6 +23,10 @@ export function registerIpcHandlers() {
     return createEntry(entry);
   });
 
+  ipcMain.handle('split-entry', (_event, id: number, splitTime: string) => {
+    return splitEntry(id, splitTime);
+  });
+
   ipcMain.handle('get-distinct-values', (_event, field: string) => {
     return getDistinctValues(field);
   });
@@ -39,10 +44,10 @@ export function registerIpcHandlers() {
     return { success: true };
   });
 
-  ipcMain.handle('import-csv', async (event) => {
+  ipcMain.handle('preview-csv', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     const result = await dialog.showOpenDialog(win!, {
-      properties: ['openFile', 'multiSelections'],
+      properties: ['openFile'],
       filters: [{ name: 'CSV Files', extensions: ['csv'] }],
     });
 
@@ -50,14 +55,13 @@ export function registerIpcHandlers() {
       return { canceled: true };
     }
 
-    const results = [];
-    for (const filePath of result.filePaths) {
-      const csvText = fs.readFileSync(filePath, 'utf-8');
-      const importResult = importCsv(csvText);
-      results.push({ file: filePath, ...importResult });
-    }
+    const csvText = fs.readFileSync(result.filePaths[0], 'utf-8');
+    const preview = previewCsv(csvText);
+    return { canceled: false, preview };
+  });
 
-    return { canceled: false, results };
+  ipcMain.handle('commit-import', (_event, entries: ParsedEntry[]) => {
+    return commitImport(entries);
   });
 
   ipcMain.handle('export-csv', async (event, data: Record<string, unknown>[], filename: string) => {

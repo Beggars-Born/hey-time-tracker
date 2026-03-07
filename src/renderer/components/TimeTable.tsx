@@ -88,6 +88,15 @@ function TimeTable() {
     loadData();
   };
 
+  const handleSplit = async (id: number, splitTime: string) => {
+    try {
+      await window.api.splitEntry(id, splitTime);
+      loadData();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Split failed');
+    }
+  };
+
   const handleTagAdd = async (entry: TimeEntry, tag: string) => {
     const legacy = parseLegacyPrefix(tag)
     if (legacy) {
@@ -190,15 +199,21 @@ function TimeTable() {
     columnHelper.display({
       id: 'actions',
       header: '',
-      cell: (info) => (
-        <Button
-          variant="destructive"
-          size="sm"
-          onClick={() => handleDelete(info.row.original.id)}
-        >
-          Del
-        </Button>
-      ),
+      cell: (info) => {
+        const entry = info.row.original
+        return (
+          <div className="flex gap-1">
+            <SplitButton entry={entry} onSplit={handleSplit} />
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => handleDelete(entry.id)}
+            >
+              Del
+            </Button>
+          </div>
+        )
+      },
     }),
   ], [allTags]);
 
@@ -276,6 +291,50 @@ function TimeTable() {
       </div>
     </div>
   );
+}
+
+function SplitButton({ entry, onSplit }: { entry: TimeEntry; onSplit: (id: number, splitTime: string) => void }) {
+  const [open, setOpen] = useState(false)
+
+  const getMidpoint = () => {
+    const startMs = new Date(entry.start_time).getTime()
+    const endMs = new Date(entry.end_time).getTime()
+    const midMs = startMs + (endMs - startMs) / 2
+    const mid = new Date(midMs)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${mid.getFullYear()}-${pad(mid.getMonth() + 1)}-${pad(mid.getDate())}T${pad(mid.getHours())}:${pad(mid.getMinutes())}`
+  }
+
+  const [splitTime, setSplitTime] = useState(getMidpoint)
+
+  const handleOpen = () => {
+    setSplitTime(getMidpoint())
+    setOpen(true)
+  }
+
+  const handleConfirm = () => {
+    onSplit(entry.id, splitTime)
+    setOpen(false)
+  }
+
+  if (!open) {
+    return <Button variant="outline" size="sm" onClick={handleOpen}>Split</Button>
+  }
+
+  return (
+    <div className="flex items-center gap-1">
+      <Input
+        type="datetime-local"
+        value={splitTime}
+        min={entry.start_time.replace(' ', 'T').slice(0, 16)}
+        max={entry.end_time.replace(' ', 'T').slice(0, 16)}
+        onChange={(e) => setSplitTime(e.target.value)}
+        className="h-7 w-auto text-xs"
+      />
+      <Button size="sm" onClick={handleConfirm}>OK</Button>
+      <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>X</Button>
+    </div>
+  )
 }
 
 function NewEntryForm({ onSave, allTags }: { onSave: () => void; allTags: string[] }) {

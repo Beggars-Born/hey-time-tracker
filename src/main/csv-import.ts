@@ -85,16 +85,92 @@ function parseDurationToFloat(durationStr: string): number {
   return 0;
 }
 
-export interface ImportResult {
-  total: number;
-  inserted: number;
-  skipped: number;
-  merged: number;
+export interface ParsedEntry {
+  start_time: string;
+  end_time: string;
+  duration_display: string;
+  duration_float: number;
+  billable: string;
+  in_wave: string;
+  category: string;
+  cycle: string;
+  client: string;
+  notes: string;
+  import_source: string;
+}
+
+function parseRow(row: Record<string, string>, format: CsvFormat): ParsedEntry | null {
+  // Skip total rows
+  const firstVal = Object.values(row)[0] ?? '';
+  if (firstVal.toLowerCase().includes('total')) return null;
+  // Skip rows with empty start
+  if (!row['Start'] || row['Start'].trim() === '') return null;
+
+  if (format === 'expanded') {
+    const r = row as unknown as ExpandedCsvRow;
+    return {
+      start_time: parseDate(r['Start']),
+      end_time: parseDate(r['End']),
+      duration_display: r['Duration'],
+      duration_float: r['Duration (float)'] ? parseFloat(r['Duration (float)']) : parseDurationToFloat(r['Duration']),
+      billable: r['Billable?'] ?? '',
+      in_wave: r['In Wave?'] ?? '',
+      category: r['Category'] ?? '',
+      cycle: r['Cycle'] ?? '',
+      client: r['Client'] ?? '',
+      notes: r['Notes'] ?? '',
+      import_source: 'expanded_csv',
+    };
+  }
+
+  const r = row as unknown as RawCsvRow;
+  return {
+    start_time: parseDate(r['Start']),
+    end_time: parseDate(r['End']),
+    duration_display: r['Duration'],
+    duration_float: parseDurationToFloat(r['Duration']),
+    billable: '',
+    in_wave: '',
+    category: '',
+    cycle: '',
+    client: r['Category'] ?? '',  // Raw CSV: "Category" column maps to client
+    notes: r['Notes'] ?? '',
+    import_source: 'raw_csv',
+  };
+}
+
+function isAlreadyImported(entry: ParsedEntry): boolean {
+  const db = getDb();
+
+  // Check 1: Exact match
+  const exact = db.prepare(
+    'SELECT 1 FROM time_entries WHERE start_time = @start_time AND end_time = @end_time AND client = @client LIMIT 1'
+  ).get({ start_time: entry.start_time, end_time: entry.end_time, client: entry.client });
+  if (exact) return true;
+
+  // Check 2: Covered by splits — entries for the same client within the CSV row's time range
+  // whose combined span covers the full range
+  const coverage = db.prepare(`
+    SELECT MIN(start_time) as earliest, MAX(end_time) as latest
+    FROM time_entries
+    WHERE client = @client AND start_time >= @csv_start AND end_time <= @csv_end
+  `).get({ client: entry.client, csv_start: entry.start_time, csv_end: entry.end_time }) as { earliest: string | null; latest: string | null } | undefined;
+
+  if (coverage && coverage.earliest === entry.start_time && coverage.latest === entry.end_time) {
+    return true;
+  }
+
+  return false;
+}
+
+export interface PreviewResult {
+  newEntries: ParsedEntry[];
+  existingCount: number;
   errors: string[];
 }
 
-export function importCsv(csvText: string): ImportResult {
-  const result: ImportResult = { total: 0, inserted: 0, skipped: 0, merged: 0, errors: [] };
+export function previewCsv(csvText: string): PreviewResult {
+  const errors: string[] = [];
 
   const parsed = Papa.parse<Record<string, string>>(csvText, {
     header: true,
@@ -103,12 +179,37 @@ export function importCsv(csvText: string): ImportResult {
   });
 
   if (parsed.errors.length > 0) {
-    result.errors = parsed.errors.map((e) => `Row ${e.row}: ${e.message}`);
+    errors.push(...parsed.errors.map((e) => `Row ${e.row}: ${e.message}`));
   }
 
   const headers = parsed.meta.fields ?? [];
   const format = detectFormat(headers);
+
+  const newEntries: ParsedEntry[] = [];
+  let existingCount = 0;
+
+  for (const row of parsed.data) {
+    try {
+      const entry = parseRow(row, format);
+      if (!entry) continue;
+
+      if (isAlreadyImported(entry)) {
+        existingCount++;
+      } else {
+        newEntries.push(entry);
+      }
+    } catch (err) {
+      errors.push(`Row: ${JSON.stringify(row).slice(0, 100)} - ${err}`);
+    }
+  }
+
+  return { newEntries, existingCount, errors };
+}
+
+export function commitImport(entries: ParsedEntry[]): { inserted: number; errors: string[] } {
   const db = getDb();
+  const errors: string[] = [];
+  let inserted = 0;
 
   const insertStmt = db.prepare(`
     INSERT INTO time_entries (start_time, end_time, duration_display, duration_float, billable, in_wave, category, cycle, client, notes, import_source)
@@ -124,71 +225,16 @@ export function importCsv(csvText: string): ImportResult {
       updated_at = datetime('now')
   `);
 
-  const importAll = db.transaction(() => {
-    for (const row of parsed.data) {
-      // Skip total rows
-      const firstVal = Object.values(row)[0] ?? '';
-      if (firstVal.toLowerCase().includes('total')) continue;
-      // Skip rows with empty start
-      if (!row['Start'] || row['Start'].trim() === '') continue;
-
-      result.total++;
-
+  db.transaction(() => {
+    for (const entry of entries) {
       try {
-        let entry: Record<string, string | number>;
-
-        if (format === 'expanded') {
-          const r = row as unknown as ExpandedCsvRow;
-          entry = {
-            start_time: parseDate(r['Start']),
-            end_time: parseDate(r['End']),
-            duration_display: r['Duration'],
-            duration_float: r['Duration (float)'] ? parseFloat(r['Duration (float)']) : parseDurationToFloat(r['Duration']),
-            billable: r['Billable?'] ?? '',
-            in_wave: r['In Wave?'] ?? '',
-            category: r['Category'] ?? '',
-            cycle: r['Cycle'] ?? '',
-            client: r['Client'] ?? '',
-            notes: r['Notes'] ?? '',
-            import_source: 'expanded_csv',
-          };
-        } else {
-          const r = row as unknown as RawCsvRow;
-          entry = {
-            start_time: parseDate(r['Start']),
-            end_time: parseDate(r['End']),
-            duration_display: r['Duration'],
-            duration_float: parseDurationToFloat(r['Duration']),
-            billable: '',
-            in_wave: '',
-            category: '',
-            cycle: '',
-            client: r['Category'] ?? '',  // Raw CSV: "Category" column maps to client
-            notes: r['Notes'] ?? '',
-            import_source: 'raw_csv',
-          };
-        }
-
-        const info = insertStmt.run(entry);
-        if (info.changes > 0) {
-          if (info.lastInsertRowid) {
-            result.inserted++;
-          } else {
-            result.merged++;
-          }
-        } else {
-          result.skipped++;
-        }
+        insertStmt.run(entry);
+        inserted++;
       } catch (err) {
-        result.errors.push(`Row: ${JSON.stringify(row).slice(0, 100)} - ${err}`);
+        errors.push(`${entry.start_time} ${entry.client}: ${err}`);
       }
     }
-  });
+  })();
 
-  importAll();
-
-  // Fix counts: ON CONFLICT always reports changes, so adjust
-  // The merged count will be inaccurate from the simple check above.
-  // Let's just report total - errors as processed.
-  return result;
+  return { inserted, errors };
 }
