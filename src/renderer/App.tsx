@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Trash2, Clock, BarChart3 } from 'lucide-react'
+import { Trash2, Clock, BarChart3, ChevronRight, ChevronDown } from 'lucide-react'
 import TimeTable from './components/TimeTable'
 import ReportView from './components/ReportView'
 import ImportButton from './components/ImportButton'
@@ -17,11 +17,25 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 
-type Tab = 'entries' | 'reports';
+export const REPORT_TYPES = [
+  { id: 'hours-by-client', label: 'Hours by Client' },
+  { id: 'weekly-breakdown', label: 'Weekly Breakdown' },
+  { id: 'billable-summary', label: 'Billable vs Non-Billable' },
+  { id: 'hours-by-category', label: 'Hours by Work Type' },
+  { id: 'hours-by-cycle', label: 'Hours by Cycle' },
+  { id: 'incomplete-entries', label: 'Incomplete Entries' },
+  { id: 'monthly-totals', label: 'Monthly Totals' },
+  { id: 'hours-by-tag', label: 'Hours by Tag' },
+  { id: 'tag-breakdown', label: 'Tag Breakdown' },
+] as const;
+
+export type ReportId = typeof REPORT_TYPES[number]['id'];
+type Tab = 'entries' | ReportId;
 
 function App() {
   const [activeTab, setActiveTab] = useState<Tab>('entries');
   const [refreshKey, setRefreshKey] = useState(0);
+  const [reportsExpanded, setReportsExpanded] = useState(false);
 
   const handleImportComplete = () => {
     setRefreshKey((k) => k + 1);
@@ -31,6 +45,8 @@ function App() {
     await window.api.clearDatabase();
     setRefreshKey((k) => k + 1);
   };
+
+  const isReport = activeTab !== 'entries';
 
   return (
     <div className="flex h-screen">
@@ -47,13 +63,29 @@ function App() {
             Time Entries
           </Button>
           <Button
-            variant={activeTab === 'reports' ? 'secondary' : 'ghost'}
+            variant={isReport ? 'secondary' : 'ghost'}
             className="justify-start"
-            onClick={() => setActiveTab('reports')}
+            onClick={() => setReportsExpanded(!reportsExpanded)}
           >
-            <BarChart3 className="mr-2 h-4 w-4" />
+            {reportsExpanded ? <ChevronDown className="mr-2 h-4 w-4" /> : <ChevronRight className="mr-2 h-4 w-4" />}
+            <BarChart3 className="mr-1 h-4 w-4" />
             Reports
           </Button>
+          {reportsExpanded && (
+            <div className="flex flex-col gap-0.5 ml-4">
+              {REPORT_TYPES.map((r) => (
+                <Button
+                  key={r.id}
+                  variant={activeTab === r.id ? 'secondary' : 'ghost'}
+                  size="sm"
+                  className="justify-start text-xs h-7"
+                  onClick={() => setActiveTab(r.id)}
+                >
+                  {r.label}
+                </Button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="p-2">
           <Separator className="mb-2" />
@@ -93,7 +125,7 @@ function App() {
             <TimeTable key={refreshKey} />
           </>
         )}
-        {activeTab === 'reports' && <ReportView />}
+        {isReport && <ReportView reportType={activeTab as ReportId} />}
       </main>
     </div>
   );

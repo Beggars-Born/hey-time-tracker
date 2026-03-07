@@ -11,6 +11,8 @@ import {
 import type { TimeEntry } from '../types'
 import EditableCell from './EditableCell'
 import FilterBar, { Filters } from './FilterBar'
+import TagCell from './TagCell'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -21,25 +23,49 @@ import {
   TableHead,
   TableCell,
 } from '@/components/ui/table'
+import { X } from 'lucide-react'
 
 const columnHelper = createColumnHelper<TimeEntry>();
 
-const BILLABLE_OPTIONS = ['Yes', 'No'];
-const IN_WAVE_OPTIONS = ['Yes', 'N/A'];
+const LEGACY_PREFIXES: Record<string, string> = {
+  'Billable: ': 'billable',
+  'In Wave: ': 'in_wave',
+  'Category: ': 'category',
+  'Cycle: ': 'cycle',
+}
+
+export function getEntryTags(entry: TimeEntry): string[] {
+  const tags: string[] = []
+  if (entry.billable) tags.push(`Billable: ${entry.billable}`)
+  if (entry.in_wave) tags.push(`In Wave: ${entry.in_wave}`)
+  if (entry.category) tags.push(`Category: ${entry.category}`)
+  if (entry.cycle) tags.push(`Cycle: ${entry.cycle}`)
+  try { tags.push(...JSON.parse(entry.tags || '[]')) } catch { /* ignore */ }
+  return tags
+}
+
+function parseLegacyPrefix(tag: string): { prefix: string; column: string; value: string } | null {
+  for (const [prefix, column] of Object.entries(LEGACY_PREFIXES)) {
+    if (tag.startsWith(prefix)) {
+      return { prefix, column, value: tag.slice(prefix.length) }
+    }
+  }
+  return null
+}
 
 function TimeTable() {
   const [data, setData] = useState<TimeEntry[]>([]);
   const [sorting, setSorting] = useState<SortingState>([{ id: 'start_time', desc: true }]);
-  const [filters, setFilters] = useState<Filters>({ startDate: '', endDate: '', client: '', category: '', billable: '' });
-  const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
-  const [cycleOptions, setCycleOptions] = useState<string[]>([]);
+  const [filters, setFilters] = useState<Filters>({ startDate: '', endDate: '', client: '', tags: [] });
+  const [allTags, setAllTags] = useState<string[]>([]);
   const [showNewForm, setShowNewForm] = useState(false);
 
   const loadData = useCallback(async () => {
-    const cleanFilters: Record<string, string> = {};
-    for (const [k, v] of Object.entries(filters)) {
-      if (v) cleanFilters[k] = v;
-    }
+    const cleanFilters: Record<string, unknown> = {};
+    if (filters.startDate) cleanFilters.startDate = filters.startDate;
+    if (filters.endDate) cleanFilters.endDate = filters.endDate;
+    if (filters.client) cleanFilters.client = filters.client;
+    if (filters.tags.length > 0) cleanFilters.tags = filters.tags;
     const entries = await window.api.getEntries(cleanFilters);
     setData(entries);
   }, [filters]);
@@ -49,8 +75,7 @@ function TimeTable() {
   }, [loadData]);
 
   useEffect(() => {
-    window.api.getDistinctValues('category').then(setCategoryOptions);
-    window.api.getDistinctValues('cycle').then(setCycleOptions);
+    window.api.getAllTags().then(setAllTags);
   }, [data]);
 
   const handleUpdate = async (id: number, field: string, value: string) => {
@@ -62,6 +87,34 @@ function TimeTable() {
     await window.api.deleteEntry(id);
     loadData();
   };
+
+  const handleTagAdd = async (entry: TimeEntry, tag: string) => {
+    const legacy = parseLegacyPrefix(tag)
+    if (legacy) {
+      await window.api.updateEntry(entry.id, legacy.column, legacy.value)
+    } else {
+      const existing: string[] = (() => {
+        try { return JSON.parse(entry.tags || '[]') } catch { return [] }
+      })()
+      existing.push(tag)
+      await window.api.updateEntry(entry.id, 'tags', JSON.stringify(existing))
+    }
+    loadData()
+  }
+
+  const handleTagRemove = async (entry: TimeEntry, tag: string) => {
+    const legacy = parseLegacyPrefix(tag)
+    if (legacy) {
+      await window.api.updateEntry(entry.id, legacy.column, '')
+    } else {
+      const existing: string[] = (() => {
+        try { return JSON.parse(entry.tags || '[]') } catch { return [] }
+      })()
+      const updated = existing.filter((t) => t !== tag)
+      await window.api.updateEntry(entry.id, 'tags', JSON.stringify(updated))
+    }
+    loadData()
+  }
 
   const columns = useMemo(() => [
     columnHelper.accessor('start_time', {
@@ -109,50 +162,6 @@ function TimeTable() {
         />
       ),
     }),
-    columnHelper.accessor('billable', {
-      header: 'Billable',
-      cell: (info) => (
-        <EditableCell
-          value={info.getValue()}
-          onSave={(v) => handleUpdate(info.row.original.id, 'billable', v)}
-          type="select"
-          options={BILLABLE_OPTIONS}
-        />
-      ),
-    }),
-    columnHelper.accessor('in_wave', {
-      header: 'In Wave',
-      cell: (info) => (
-        <EditableCell
-          value={info.getValue()}
-          onSave={(v) => handleUpdate(info.row.original.id, 'in_wave', v)}
-          type="select"
-          options={IN_WAVE_OPTIONS}
-        />
-      ),
-    }),
-    columnHelper.accessor('category', {
-      header: 'Work Type',
-      cell: (info) => (
-        <EditableCell
-          value={info.getValue()}
-          onSave={(v) => handleUpdate(info.row.original.id, 'category', v)}
-          type="select"
-          options={categoryOptions}
-        />
-      ),
-    }),
-    columnHelper.accessor('cycle', {
-      header: 'Cycle',
-      cell: (info) => (
-        <EditableCell
-          value={info.getValue()}
-          onSave={(v) => handleUpdate(info.row.original.id, 'cycle', v)}
-          type="select"
-          options={cycleOptions}
-        />
-      ),
-    }),
     columnHelper.accessor('notes', {
       header: 'Notes',
       cell: (info) => (
@@ -161,6 +170,22 @@ function TimeTable() {
           onSave={(v) => handleUpdate(info.row.original.id, 'notes', v)}
         />
       ),
+    }),
+    columnHelper.display({
+      id: 'tags',
+      header: 'Tags',
+      cell: (info) => {
+        const entry = info.row.original
+        const tags = getEntryTags(entry)
+        return (
+          <TagCell
+            tags={tags}
+            allTags={allTags}
+            onAdd={(tag) => handleTagAdd(entry, tag)}
+            onRemove={(tag) => handleTagRemove(entry, tag)}
+          />
+        )
+      },
     }),
     columnHelper.display({
       id: 'actions',
@@ -175,7 +200,7 @@ function TimeTable() {
         </Button>
       ),
     }),
-  ], [categoryOptions, cycleOptions]);
+  ], [allTags]);
 
   const table = useReactTable({
     data,
@@ -190,14 +215,14 @@ function TimeTable() {
 
   return (
     <div>
-      <FilterBar filters={filters} onChange={setFilters} />
+      <FilterBar filters={filters} onChange={setFilters} allTags={allTags} />
       <div className="flex justify-between items-center mb-2">
         <span className="text-sm text-muted-foreground">{data.length} entries</span>
         <Button variant="secondary" size="sm" onClick={() => setShowNewForm(!showNewForm)}>
           {showNewForm ? 'Cancel' : '+ New Entry'}
         </Button>
       </div>
-      {showNewForm && <NewEntryForm onSave={() => { setShowNewForm(false); loadData(); }} categoryOptions={categoryOptions} cycleOptions={cycleOptions} />}
+      {showNewForm && <NewEntryForm onSave={() => { setShowNewForm(false); loadData(); }} allTags={allTags} />}
       <div className="rounded-lg border bg-card shadow-sm">
         <Table>
           <TableHeader>
@@ -253,15 +278,45 @@ function TimeTable() {
   );
 }
 
-function NewEntryForm({ onSave, categoryOptions, cycleOptions }: { onSave: () => void; categoryOptions: string[]; cycleOptions: string[] }) {
+function NewEntryForm({ onSave, allTags }: { onSave: () => void; allTags: string[] }) {
   const [form, setForm] = useState({
     start_time: '', end_time: '', duration_display: '', duration_float: 0,
-    client: '', billable: '', in_wave: '', category: '', cycle: '', notes: '',
+    client: '', notes: '',
   });
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState('');
+  const [showTagDropdown, setShowTagDropdown] = useState(false);
 
   const handleSubmit = async () => {
     if (!form.start_time || !form.end_time || !form.client) return;
-    await window.api.createEntry({ ...form, import_source: 'manual' });
+
+    const entry: Record<string, unknown> = {
+      ...form,
+      billable: '',
+      in_wave: '',
+      category: '',
+      cycle: '',
+      tags: '[]',
+      import_source: 'manual',
+    };
+
+    const customTags: string[] = [];
+    for (const tag of selectedTags) {
+      let matched = false;
+      for (const [prefix, column] of Object.entries(LEGACY_PREFIXES)) {
+        if (tag.startsWith(prefix)) {
+          entry[column] = tag.slice(prefix.length);
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        customTags.push(tag);
+      }
+    }
+    entry.tags = JSON.stringify(customTags);
+
+    await window.api.createEntry(entry as Partial<import('../types').TimeEntry>);
     onSave();
   };
 
@@ -269,7 +324,22 @@ function NewEntryForm({ onSave, categoryOptions, cycleOptions }: { onSave: () =>
     setForm((f) => ({ ...f, [field]: value }));
   };
 
-  const selectClass = "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+  const addTag = (tag: string) => {
+    const trimmed = tag.trim();
+    if (trimmed && !selectedTags.includes(trimmed)) {
+      setSelectedTags((prev) => [...prev, trimmed]);
+    }
+    setTagInput('');
+    setShowTagDropdown(false);
+  };
+
+  const removeTag = (tag: string) => {
+    setSelectedTags((prev) => prev.filter((t) => t !== tag));
+  };
+
+  const filteredSuggestions = allTags.filter(
+    (t) => !selectedTags.includes(t) && t.toLowerCase().includes(tagInput.toLowerCase())
+  );
 
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3 bg-card p-4 rounded-lg border shadow-sm mb-4">
@@ -294,38 +364,49 @@ function NewEntryForm({ onSave, categoryOptions, cycleOptions }: { onSave: () =>
         <Input value={form.client} onChange={(e) => update('client', e.target.value)} />
       </div>
       <div className="flex flex-col gap-1">
-        <label className="text-xs font-semibold text-muted-foreground">Billable</label>
-        <select value={form.billable} onChange={(e) => update('billable', e.target.value)} className={selectClass}>
-          <option value="">-</option>
-          <option value="Yes">Yes</option>
-          <option value="No">No</option>
-        </select>
-      </div>
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-semibold text-muted-foreground">In Wave</label>
-        <select value={form.in_wave} onChange={(e) => update('in_wave', e.target.value)} className={selectClass}>
-          <option value="">-</option>
-          <option value="Yes">Yes</option>
-          <option value="N/A">N/A</option>
-        </select>
-      </div>
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-semibold text-muted-foreground">Work Type</label>
-        <select value={form.category} onChange={(e) => update('category', e.target.value)} className={selectClass}>
-          <option value="">-</option>
-          {categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
-        </select>
-      </div>
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-semibold text-muted-foreground">Cycle</label>
-        <select value={form.cycle} onChange={(e) => update('cycle', e.target.value)} className={selectClass}>
-          <option value="">-</option>
-          {cycleOptions.map((c) => <option key={c} value={c}>{c}</option>)}
-        </select>
-      </div>
-      <div className="flex flex-col gap-1">
         <label className="text-xs font-semibold text-muted-foreground">Notes</label>
         <Input value={form.notes} onChange={(e) => update('notes', e.target.value)} />
+      </div>
+      <div className="flex flex-col gap-1 col-span-2">
+        <label className="text-xs font-semibold text-muted-foreground">Tags</label>
+        <div className="flex flex-wrap gap-1 mb-1">
+          {selectedTags.map((tag) => (
+            <Badge key={tag} variant="secondary" className="gap-1 pr-1">
+              {tag}
+              <button onClick={() => removeTag(tag)} className="ml-0.5 rounded-full hover:bg-black/20 p-0.5">
+                <X className="h-3 w-3" />
+              </button>
+            </Badge>
+          ))}
+        </div>
+        <div className="relative">
+          <Input
+            value={tagInput}
+            onChange={(e) => { setTagInput(e.target.value); setShowTagDropdown(true); }}
+            onFocus={() => setShowTagDropdown(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addTag(tagInput);
+              }
+            }}
+            placeholder="Type to add tags..."
+            className="h-8"
+          />
+          {showTagDropdown && tagInput && filteredSuggestions.length > 0 && (
+            <div className="absolute top-9 left-0 z-50 w-full max-h-32 overflow-auto rounded-md border bg-popover shadow-md">
+              {filteredSuggestions.map((s) => (
+                <button
+                  key={s}
+                  className="w-full text-left px-2 py-1 text-xs hover:bg-accent"
+                  onMouseDown={(e) => { e.preventDefault(); addTag(s); }}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       <div className="flex items-end">
         <Button onClick={handleSubmit}>Save Entry</Button>

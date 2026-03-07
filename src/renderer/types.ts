@@ -10,16 +10,18 @@ export interface TimeEntry {
   cycle: string;
   client: string;
   notes: string;
+  tags: string;
   import_source: string;
   created_at: string;
   updated_at: string;
 }
 
 export interface Api {
-  getEntries: (filters?: Record<string, string>) => Promise<TimeEntry[]>;
+  getEntries: (filters?: Record<string, unknown>) => Promise<TimeEntry[]>;
   updateEntry: (id: number, field: string, value: string | number) => Promise<{ success: boolean }>;
   deleteEntry: (id: number) => Promise<{ success: boolean }>;
   createEntry: (entry: Partial<TimeEntry>) => Promise<TimeEntry>;
+  getAllTags: () => Promise<string[]>;
   clearDatabase: () => Promise<{ success: boolean }>;
   getDistinctValues: (field: string) => Promise<string[]>;
   getReport: (reportType: string, filters?: Record<string, string>) => Promise<Record<string, unknown>[]>;

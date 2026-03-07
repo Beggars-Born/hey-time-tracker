@@ -36,6 +36,12 @@ function initSchema() {
 
     CREATE UNIQUE INDEX IF NOT EXISTS idx_dedup ON time_entries(start_time, end_time, client);
   `);
+
+  try {
+    db.exec(`ALTER TABLE time_entries ADD COLUMN tags TEXT DEFAULT '[]'`);
+  } catch {
+    // Column already exists
+  }
 }
 
 export interface TimeEntry {
@@ -50,6 +56,7 @@ export interface TimeEntry {
   cycle: string;
   client: string;
   notes: string;
+  tags: string;
   import_source: string;
   created_at: string;
   updated_at: string;
@@ -59,8 +66,7 @@ export function getAllEntries(filters?: {
   startDate?: string;
   endDate?: string;
   client?: string;
-  category?: string;
-  billable?: string;
+  tags?: string[];
 }): TimeEntry[] {
   let sql = 'SELECT * FROM time_entries WHERE 1=1';
   const params: Record<string, string> = {};
@@ -77,13 +83,31 @@ export function getAllEntries(filters?: {
     sql += ' AND client = @client';
     params.client = filters.client;
   }
-  if (filters?.category) {
-    sql += ' AND category = @category';
-    params.category = filters.category;
-  }
-  if (filters?.billable) {
-    sql += ' AND billable = @billable';
-    params.billable = filters.billable;
+
+  if (filters?.tags && filters.tags.length > 0) {
+    for (let i = 0; i < filters.tags.length; i++) {
+      const tag = filters.tags[i];
+      const paramName = `tag${i}`;
+      const legacyPrefixes: Record<string, string> = {
+        'Billable: ': 'billable',
+        'In Wave: ': 'in_wave',
+        'Category: ': 'category',
+        'Cycle: ': 'cycle',
+      };
+      let matched = false;
+      for (const [prefix, column] of Object.entries(legacyPrefixes)) {
+        if (tag.startsWith(prefix)) {
+          params[paramName] = tag.slice(prefix.length);
+          sql += ` AND ${column} = @${paramName}`;
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        params[paramName] = tag;
+        sql += ` AND EXISTS (SELECT 1 FROM json_each(tags) WHERE value = @${paramName})`;
+      }
+    }
   }
 
   sql += ' ORDER BY start_time DESC';
@@ -93,7 +117,7 @@ export function getAllEntries(filters?: {
 export function updateEntry(id: number, field: string, value: string | number): void {
   const allowedFields = [
     'start_time', 'end_time', 'duration_display', 'duration_float',
-    'billable', 'in_wave', 'category', 'cycle', 'client', 'notes',
+    'billable', 'in_wave', 'category', 'cycle', 'client', 'notes', 'tags',
   ];
   if (!allowedFields.includes(field)) {
     throw new Error(`Invalid field: ${field}`);
@@ -109,8 +133,8 @@ export function deleteEntry(id: number): void {
 
 export function createEntry(entry: Partial<TimeEntry>): TimeEntry {
   const stmt = getDb().prepare(`
-    INSERT INTO time_entries (start_time, end_time, duration_display, duration_float, billable, in_wave, category, cycle, client, notes, import_source)
-    VALUES (@start_time, @end_time, @duration_display, @duration_float, @billable, @in_wave, @category, @cycle, @client, @notes, @import_source)
+    INSERT INTO time_entries (start_time, end_time, duration_display, duration_float, billable, in_wave, category, cycle, client, notes, tags, import_source)
+    VALUES (@start_time, @end_time, @duration_display, @duration_float, @billable, @in_wave, @category, @cycle, @client, @notes, @tags, @import_source)
   `);
   const result = stmt.run({
     start_time: entry.start_time ?? '',
@@ -123,9 +147,23 @@ export function createEntry(entry: Partial<TimeEntry>): TimeEntry {
     cycle: entry.cycle ?? '',
     client: entry.client ?? '',
     notes: entry.notes ?? '',
+    tags: entry.tags ?? '[]',
     import_source: entry.import_source ?? 'manual',
   });
   return getDb().prepare('SELECT * FROM time_entries WHERE id = ?').get(result.lastInsertRowid) as TimeEntry;
+}
+
+export function getAllTags(): string[] {
+  const rows = getDb().prepare(`
+    SELECT DISTINCT value FROM (
+      SELECT 'Billable: ' || billable as value FROM time_entries WHERE billable != ''
+      UNION SELECT 'In Wave: ' || in_wave FROM time_entries WHERE in_wave != ''
+      UNION SELECT 'Category: ' || category FROM time_entries WHERE category != ''
+      UNION SELECT 'Cycle: ' || cycle FROM time_entries WHERE cycle != ''
+      UNION SELECT j.value FROM time_entries, json_each(time_entries.tags) AS j
+    ) ORDER BY value
+  `).all() as { value: string }[];
+  return rows.map((r) => r.value);
 }
 
 export function getDistinctValues(field: string): string[] {
@@ -195,6 +233,26 @@ export function getReportData(reportType: string, filters?: { startDate?: string
       sql = `SELECT strftime('%Y-%m', start_time) as month, billable, SUM(duration_float) as total_hours
              FROM time_entries WHERE 1=1 ${dateFilter}
              GROUP BY month, billable ORDER BY month DESC`;
+      break;
+
+    case 'hours-by-tag':
+      sql = `SELECT tag, SUM(hours) as total_hours, COUNT(*) as entry_count FROM (
+               SELECT 'Billable: ' || billable as tag, duration_float as hours FROM time_entries WHERE billable != '' ${dateFilter}
+               UNION ALL SELECT 'In Wave: ' || in_wave, duration_float FROM time_entries WHERE in_wave != '' ${dateFilter}
+               UNION ALL SELECT 'Category: ' || category, duration_float FROM time_entries WHERE category != '' ${dateFilter}
+               UNION ALL SELECT 'Cycle: ' || cycle, duration_float FROM time_entries WHERE cycle != '' ${dateFilter}
+               UNION ALL SELECT j.value, duration_float FROM time_entries, json_each(time_entries.tags) AS j WHERE 1=1 ${dateFilter}
+             ) GROUP BY tag ORDER BY total_hours DESC`;
+      break;
+
+    case 'tag-breakdown':
+      sql = `SELECT tag, client, SUM(hours) as total_hours FROM (
+               SELECT 'Billable: ' || billable as tag, client, duration_float as hours FROM time_entries WHERE billable != '' ${dateFilter}
+               UNION ALL SELECT 'In Wave: ' || in_wave, client, duration_float FROM time_entries WHERE in_wave != '' ${dateFilter}
+               UNION ALL SELECT 'Category: ' || category, client, duration_float FROM time_entries WHERE category != '' ${dateFilter}
+               UNION ALL SELECT 'Cycle: ' || cycle, client, duration_float FROM time_entries WHERE cycle != '' ${dateFilter}
+               UNION ALL SELECT j.value, client, duration_float FROM time_entries, json_each(time_entries.tags) AS j WHERE 1=1 ${dateFilter}
+             ) GROUP BY tag, client ORDER BY tag, total_hours DESC`;
       break;
 
     default:

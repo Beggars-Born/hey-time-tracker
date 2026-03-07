@@ -1,6 +1,6 @@
 import { ipcMain, dialog, BrowserWindow } from 'electron';
 import fs from 'node:fs';
-import { getAllEntries, updateEntry, deleteEntry, createEntry, getDistinctValues, getReportData, clearDatabase } from './database';
+import { getAllEntries, updateEntry, deleteEntry, createEntry, getDistinctValues, getReportData, clearDatabase, getAllTags } from './database';
 import { importCsv } from './csv-import';
 
 export function registerIpcHandlers() {
@@ -24,6 +24,10 @@ export function registerIpcHandlers() {
 
   ipcMain.handle('get-distinct-values', (_event, field: string) => {
     return getDistinctValues(field);
+  });
+
+  ipcMain.handle('get-all-tags', () => {
+    return getAllTags();
   });
 
   ipcMain.handle('get-report', (_event, reportType: string, filters) => {

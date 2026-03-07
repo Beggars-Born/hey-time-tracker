@@ -9,21 +9,13 @@ import {
   TableHead,
   TableCell,
 } from '@/components/ui/table'
+import { REPORT_TYPES, type ReportId } from '../App'
 
-const REPORT_TYPES = [
-  { id: 'hours-by-client', label: 'Hours by Client' },
-  { id: 'weekly-breakdown', label: 'Weekly Breakdown' },
-  { id: 'billable-summary', label: 'Billable vs Non-Billable' },
-  { id: 'hours-by-category', label: 'Hours by Work Type' },
-  { id: 'hours-by-cycle', label: 'Hours by Cycle' },
-  { id: 'incomplete-entries', label: 'Incomplete Entries' },
-  { id: 'monthly-totals', label: 'Monthly Totals' },
-] as const;
+interface Props {
+  reportType: ReportId;
+}
 
-type ReportId = typeof REPORT_TYPES[number]['id'];
-
-function ReportView() {
-  const [reportType, setReportType] = useState<ReportId>('hours-by-client');
+function ReportView({ reportType }: Props) {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [data, setData] = useState<Record<string, unknown>[]>([]);
@@ -58,20 +50,11 @@ function ReportView() {
     return String(value ?? '');
   };
 
+  const reportLabel = REPORT_TYPES.find((r) => r.id === reportType)?.label ?? reportType;
+
   return (
     <div>
-      <div className="flex gap-2 mb-4 flex-wrap">
-        {REPORT_TYPES.map((r) => (
-          <Button
-            key={r.id}
-            variant={reportType === r.id ? 'default' : 'secondary'}
-            size="sm"
-            onClick={() => setReportType(r.id)}
-          >
-            {r.label}
-          </Button>
-        ))}
-      </div>
+      <h2 className="text-lg font-semibold mb-4">{reportLabel}</h2>
       <div className="flex gap-3 items-end mb-4">
         <div className="flex flex-col gap-1">
           <label className="text-xs font-semibold text-muted-foreground">From</label>
