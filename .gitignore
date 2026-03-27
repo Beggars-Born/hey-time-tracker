@@ -93,3 +93,19 @@ out/
 
 # Database
 *.db
+
+# IDE/Editor files
+.vscode/
+.idea/
+*.sublime-workspace
+*.sublime-project
+.project
+.classpath
+.settings/
+nbproject/
+.vs/
+*.suo
+*.user
+*.swp
+*.swo
+*~
