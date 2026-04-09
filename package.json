@@ -1,8 +1,8 @@
 {
-  "name": "my-electron-app",
-  "productName": "my-electron-app",
+  "name": "hey-time-tracker",
+  "productName": "Hey! Time Tracker",
   "version": "1.0.0",
-  "description": "My Electron application description",
+  "description": "A desktop app to import Hey!'s time tracking CSV and makes the data useful",
   "main": ".vite/build/index.js",
   "private": true,
   "scripts": {

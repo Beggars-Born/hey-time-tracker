@@ -54,8 +54,8 @@ All reports support date range filtering and CSV export.
 
 All data is stored in a local SQLite database at:
 
-- **macOS**: `~/Library/Application Support/my-electron-app/time-tracking.db`
-- **Windows**: `%APPDATA%/my-electron-app/time-tracking.db`
-- **Linux**: `~/.config/my-electron-app/time-tracking.db`
+- **macOS**: `~/Library/Application Support/hey-time-tracker/time-tracking.db`
+- **Windows**: `%APPDATA%/hey-time-tracker/time-tracking.db`
+- **Linux**: `~/.config/hey-time-tracker/time-tracking.db`
 
 No data is sent to any server.

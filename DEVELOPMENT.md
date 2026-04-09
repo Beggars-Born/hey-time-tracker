@@ -79,14 +79,14 @@ All renderer-to-main communication goes through `contextBridge`:
 The SQLite database is stored at:
 
 ```
-~/Library/Application Support/my-electron-app/time-tracking.db
+~/Library/Application Support/hey-time-tracker/time-tracking.db
 ```
 
 To delete and let the app recreate it from scratch:
 
 ```bash
 # Quit the app first, then:
-rm ~/Library/Application\ Support/my-electron-app/time-tracking.db
+rm ~/Library/Application\ Support/hey-time-tracker/time-tracking.db
 ```
 
 The schema is auto-created on next launch.
