@@ -5,8 +5,14 @@ const { VitePlugin } = require('@electron-forge/plugin-vite');
 module.exports = {
   packagerConfig: {
     asar: true,
+    asarUnpack: [
+      'node_modules/better-sqlite3/**/*.node',
+    ],
   },
-  rebuildConfig: {},
+  rebuildConfig: {
+    force: true,
+    types: ['prod', 'optional'],
+  },
   makers: [
     {
       name: '@electron-forge/maker-squirrel',
