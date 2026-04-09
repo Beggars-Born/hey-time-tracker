@@ -12,7 +12,7 @@ npm install
 npm start
 ```
 
-The app launches with hot-reload for the renderer process. Changes to main process files require restarting (`rs` + Enter in the terminal, or restart `npm start`).
+The app launches with hot-reload for the renderer process. Changes to main process files require restarting (`rs` + Enter in the terminal, or restart `npm start`). You can shut down the app like you would any other Mac app.
 
 ## Tech Stack
 
@@ -97,14 +97,3 @@ The schema is auto-created on next launch.
 npm run package    # Create unpacked app in out/
 npm run make       # Create distributable installers
 ```
-
-## Legacy Files
-
-The following files in `src/` are from the original Electron Forge scaffold and are no longer used:
-
-- `src/index.js`
-- `src/index.html`
-- `src/index.css`
-- `src/preload.js`
-
-These can be safely deleted.
